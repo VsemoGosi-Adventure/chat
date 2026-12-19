@@ -11,11 +11,13 @@ import (
 )
 
 type Querier interface {
+	ArchiveEventChat(ctx context.Context, eventID pgtype.UUID) error
 	CreateChat(ctx context.Context, arg CreateChatParams) (ChatEventChat, error)
 	CreateMessage(ctx context.Context, arg CreateMessageParams) (ChatMessage, error)
 	GetChatByEventID(ctx context.Context, eventID pgtype.UUID) (ChatEventChat, error)
 	GetMessageByID(ctx context.Context, id pgtype.UUID) (ChatMessage, error)
 	GetMessagesByChatID(ctx context.Context, arg GetMessagesByChatIDParams) ([]ChatMessage, error)
+	LockChatActivity(ctx context.Context, id pgtype.UUID) (bool, error)
 	SoftDeleteMessage(ctx context.Context, arg SoftDeleteMessageParams) error
 	UpdateChatLastMessageAt(ctx context.Context, arg UpdateChatLastMessageAtParams) error
 }

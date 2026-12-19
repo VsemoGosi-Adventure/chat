@@ -18,6 +18,12 @@ type ChatService struct {
 	pool    *pgxpool.Pool
 }
 
+var ErrChatArchived = errors.New("event chat is archived")
+
+func (s *ChatService) ArchiveEvent(ctx context.Context, eventID uuid.UUID) error {
+	return s.queries.ArchiveEventChat(ctx, pgtype.UUID{Bytes: eventID, Valid: true})
+}
+
 func NewChatService(pool *pgxpool.Pool) *ChatService {
 	return &ChatService{
 		queries: db.New(pool), pool: pool,
@@ -55,6 +61,13 @@ func (s *ChatService) CreateMessage(ctx context.Context, chatID, eventID, userID
 	queries := db.New(tx)
 	pgChatID := pgtype.UUID{Bytes: chatID, Valid: true}
 	pgUserID := pgtype.UUID{Bytes: userID, Valid: true}
+	active, err := queries.LockChatActivity(ctx, pgChatID)
+	if err != nil {
+		return nil, err
+	}
+	if !active {
+		return nil, ErrChatArchived
+	}
 
 	var pgReplyToID pgtype.UUID
 	if msg.ReplyToID != nil {

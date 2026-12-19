@@ -27,6 +27,8 @@ docs/swagger.yaml
 # Development
 .env
 .env.local
+**/.env
+**/.env.*
 
 # Claude
 .claude
