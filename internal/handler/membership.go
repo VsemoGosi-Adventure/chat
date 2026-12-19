@@ -6,8 +6,10 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/VsemoGosi-Adventure/chat/internal/middleware"
+	"github.com/VsemoGosi-Adventure/chat/internal/service"
 	"github.com/google/uuid"
 )
 
@@ -17,6 +19,24 @@ type Membership struct {
 	Events   string
 	Personal string
 	HTTP     *http.Client
+}
+
+func (m Membership) ChatDeadline(ctx context.Context, eventID, userID uuid.UUID) (time.Time, error) {
+	var event struct {
+		Status   string    `json:"status"`
+		StartsAt time.Time `json:"starts_at"`
+		EndsAt   time.Time `json:"ends_at"`
+	}
+	if err := m.read(ctx, strings.TrimRight(m.Events, "/")+"/api/events/"+eventID.String(), userID, &event); err != nil {
+		return time.Time{}, err
+	}
+	if event.EndsAt.IsZero() {
+		event.EndsAt = event.StartsAt.Add(12 * time.Hour)
+	}
+	if event.Status != "active" || !event.EndsAt.After(time.Now()) {
+		return time.Time{}, service.ErrChatArchived
+	}
+	return event.EndsAt, nil
 }
 
 func (m Membership) Members(ctx context.Context, eventID, userID uuid.UUID) ([]uuid.UUID, error) {

@@ -11,6 +11,18 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const archiveEventChat = `-- name: ArchiveEventChat :exec
+INSERT INTO chat.event_chats (event_id, is_active)
+VALUES ($1, FALSE)
+ON CONFLICT (event_id) DO UPDATE SET is_active = FALSE, updated_at = NOW()
+WHERE chat.event_chats.is_active
+`
+
+func (q *Queries) ArchiveEventChat(ctx context.Context, eventID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, archiveEventChat, eventID)
+	return err
+}
+
 const createChat = `-- name: CreateChat :one
 INSERT INTO chat.event_chats (event_id, is_active)
 VALUES ($1, $2)
@@ -56,6 +68,17 @@ func (q *Queries) GetChatByEventID(ctx context.Context, eventID pgtype.UUID) (Ch
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const lockChatActivity = `-- name: LockChatActivity :one
+SELECT is_active FROM chat.event_chats WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockChatActivity(ctx context.Context, id pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, lockChatActivity, id)
+	var is_active bool
+	err := row.Scan(&is_active)
+	return is_active, err
 }
 
 const updateChatLastMessageAt = `-- name: UpdateChatLastMessageAt :exec

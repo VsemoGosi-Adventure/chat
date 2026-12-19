@@ -84,6 +84,13 @@ func run() error {
 	defer hubCancel()
 
 	go hub.Run(hubCtx)
+	if len(cfg.LifecycleBrokers) != 0 {
+		reader := kafka.NewReader(kafka.ReaderConfig{
+			Brokers: cfg.LifecycleBrokers, Topic: "event.finished", GroupID: "chat-event-lifecycle",
+		})
+		defer reader.Close()
+		go consumeFinishedEvents(hubCtx, reader, chatService)
+	}
 	if len(cfg.NotificationBrokers) != 0 {
 		writer := &kafka.Writer{Addr: kafka.TCP(cfg.NotificationBrokers...), Topic: cfg.NotificationTopic,
 			Balancer: &kafka.Hash{}, RequiredAcks: kafka.RequireAll}

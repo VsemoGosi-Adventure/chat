@@ -64,12 +64,28 @@ func (h *WebSocketHandler) HandleWebSocket(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	chat, err := h.chatService.GetOrCreateChat(r.Context(), eventID)
+	deadline, err := h.membership.ChatDeadline(r.Context(), eventID, userID)
+	if errors.Is(err, service.ErrChatArchived) {
+		http.Error(w, "Chat is archived", http.StatusConflict)
+		return
+	}
+	if err != nil {
+		http.Error(w, "Events service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithDeadline(r.Context(), deadline)
+	defer cancel()
+
+	chat, err := h.chatService.GetOrCreateChat(ctx, eventID)
 	if err != nil {
 		http.Error(w, "Failed to get chat", http.StatusInternalServerError)
 		return
 	}
-	username, err := h.membership.Username(r.Context(), userID)
+	if !chat.IsActive {
+		http.Error(w, "Chat is archived", http.StatusConflict)
+		return
+	}
+	username, err := h.membership.Username(ctx, userID)
 	if err != nil {
 		http.Error(w, "Profile service unavailable", http.StatusServiceUnavailable)
 		return
@@ -96,7 +112,6 @@ func (h *WebSocketHandler) HandleWebSocket(w http.ResponseWriter, r *http.Reques
 
 	h.hub.RegisterClient(client)
 
-	ctx := r.Context()
 	go client.WritePump(ctx)
 
 	client.ReadPump(ctx, func(ctx context.Context, senderID uuid.UUID, incoming domain.IncomingMessage) error {

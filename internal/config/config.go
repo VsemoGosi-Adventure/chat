@@ -13,6 +13,7 @@ type Config struct {
 	EventsURL           string   `env:"EVENTS_URL" envDefault:"http://events:8080"`
 	PersonalURL         string   `env:"PERSONAL_URL" envDefault:"http://personal:8080"`
 	NotificationBrokers []string `env:"NOTIFICATION_BROKERS"`
+	LifecycleBrokers    []string `env:"LIFECYCLE_BROKERS"`
 	NotificationTopic   string   `env:"NOTIFICATION_TOPIC" envDefault:"notifications.requested.v1"`
 }
 
