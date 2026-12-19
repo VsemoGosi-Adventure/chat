@@ -8,14 +8,15 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/VsemoGosi-Adventure/chat/internal/config"
-	"github.com/VsemoGosi-Adventure/chat/internal/db"
 	"github.com/VsemoGosi-Adventure/chat/internal/handler"
 	"github.com/VsemoGosi-Adventure/chat/internal/middleware"
 	"github.com/VsemoGosi-Adventure/chat/internal/service"
 	"github.com/VsemoGosi-Adventure/chat/internal/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/segmentio/kafka-go"
 
 	_ "github.com/VsemoGosi-Adventure/chat/docs"
 	httpSwagger "github.com/swaggo/http-swagger"
@@ -76,22 +77,31 @@ func run() error {
 
 	log.Println("database connection established")
 
-	queries := db.New(pool)
-	chatService := service.NewChatService(queries)
+	chatService := service.NewChatService(pool)
 
 	hub := websocket.NewHub(cfg.WebSocket.BroadcastBuffer)
 	hubCtx, hubCancel := context.WithCancel(ctx)
 	defer hubCancel()
 
 	go hub.Run(hubCtx)
+	if len(cfg.NotificationBrokers) != 0 {
+		writer := &kafka.Writer{Addr: kafka.TCP(cfg.NotificationBrokers...), Topic: cfg.NotificationTopic,
+			Balancer: &kafka.Hash{}, RequiredAcks: kafka.RequireAll}
+		defer writer.Close()
+		publish := func(ctx context.Context, key string, payload []byte) error {
+			return writer.WriteMessages(ctx, kafka.Message{Key: []byte(key), Value: payload})
+		}
+		go runNotificationOutbox(hubCtx, pool, publish)
+	}
 
 	chatHandler := handler.NewChatHandler(chatService)
-	wsHandler := handler.NewWebSocketHandler(hub, chatService, cfg.WebSocket)
+	membership := handler.Membership{Events: cfg.EventsURL, Personal: cfg.PersonalURL, HTTP: &http.Client{Timeout: 4 * time.Second}}
+	wsHandler := handler.NewWebSocketHandler(hub, chatService, cfg.WebSocket, membership)
 
 	mux := http.NewServeMux()
 
-	mux.Handle("GET /api/v1/chats/{event_id}/messages", middleware.UserContextMiddleware(http.HandlerFunc(chatHandler.GetMessages)))
-	mux.Handle("GET /api/v1/chats/{event_id}/ws", middleware.UserContextMiddleware(http.HandlerFunc(wsHandler.HandleWebSocket)))
+	mux.Handle("GET /api/v1/chats/{event_id}/messages", middleware.UserContextMiddleware(membership.Require(http.HandlerFunc(chatHandler.GetMessages))))
+	mux.Handle("GET /api/v1/chats/{event_id}/ws", middleware.UserContextMiddleware(membership.Require(http.HandlerFunc(wsHandler.HandleWebSocket))))
 
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -136,4 +146,26 @@ func run() error {
 	}
 
 	return nil
+}
+
+func runNotificationOutbox(ctx context.Context, pool *pgxpool.Pool, publish service.PublishNotification) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			for ctx.Err() == nil {
+				hasMore, err := service.DrainNotification(ctx, pool, publish)
+				if err != nil {
+					log.Printf("notification outbox: %v", err)
+					break
+				}
+				if !hasMore {
+					break
+				}
+			}
+		}
+	}
 }

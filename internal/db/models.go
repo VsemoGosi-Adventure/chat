@@ -29,3 +29,10 @@ type ChatMessage struct {
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	EditedAt       pgtype.Timestamptz `json:"edited_at"`
 }
+
+type ChatNotificationOutbox struct {
+	RequestID   pgtype.UUID        `json:"request_id"`
+	RecipientID pgtype.UUID        `json:"recipient_id"`
+	Payload     []byte             `json:"payload"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}

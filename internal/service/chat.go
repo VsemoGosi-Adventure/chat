@@ -2,21 +2,25 @@ package service
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/VsemoGosi-Adventure/chat/internal/db"
 	"github.com/VsemoGosi-Adventure/chat/internal/domain"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type ChatService struct {
 	queries db.Querier
+	pool    *pgxpool.Pool
 }
 
-func NewChatService(queries db.Querier) *ChatService {
+func NewChatService(pool *pgxpool.Pool) *ChatService {
 	return &ChatService{
-		queries: queries,
+		queries: db.New(pool), pool: pool,
 	}
 }
 
@@ -26,6 +30,9 @@ func (s *ChatService) GetOrCreateChat(ctx context.Context, eventID uuid.UUID) (*
 	chatRow, err := s.queries.GetChatByEventID(ctx, pgEventID)
 	if err == nil {
 		return s.toDomainChat(chatRow), nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
 	}
 
 	chatRow, err = s.queries.CreateChat(ctx, db.CreateChatParams{
@@ -39,7 +46,13 @@ func (s *ChatService) GetOrCreateChat(ctx context.Context, eventID uuid.UUID) (*
 	return s.toDomainChat(chatRow), nil
 }
 
-func (s *ChatService) CreateMessage(ctx context.Context, chatID, userID uuid.UUID, username string, msg domain.IncomingMessage) (*domain.Message, error) {
+func (s *ChatService) CreateMessage(ctx context.Context, chatID, eventID, userID uuid.UUID, username string, msg domain.IncomingMessage, recipients []uuid.UUID) (*domain.Message, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	queries := db.New(tx)
 	pgChatID := pgtype.UUID{Bytes: chatID, Valid: true}
 	pgUserID := pgtype.UUID{Bytes: userID, Valid: true}
 
@@ -48,7 +61,7 @@ func (s *ChatService) CreateMessage(ctx context.Context, chatID, userID uuid.UUI
 		pgReplyToID = pgtype.UUID{Bytes: *msg.ReplyToID, Valid: true}
 	}
 
-	messageRow, err := s.queries.CreateMessage(ctx, db.CreateMessageParams{
+	messageRow, err := queries.CreateMessage(ctx, db.CreateMessageParams{
 		ChatID:         pgChatID,
 		UserID:         pgUserID,
 		SenderUsername: username,
@@ -60,15 +73,18 @@ func (s *ChatService) CreateMessage(ctx context.Context, chatID, userID uuid.UUI
 		return nil, err
 	}
 
-	now := time.Now()
-	if err := s.queries.UpdateChatLastMessageAt(ctx, db.UpdateChatLastMessageAtParams{
+	if err := queries.UpdateChatLastMessageAt(ctx, db.UpdateChatLastMessageAtParams{
 		ID:            pgChatID,
-		LastMessageAt: pgtype.Timestamptz{Time: now, Valid: true},
+		LastMessageAt: messageRow.CreatedAt,
 	}); err != nil {
 		return nil, err
 	}
 
-	return s.toDomainMessage(messageRow), nil
+	message := s.toDomainMessage(messageRow)
+	if err := enqueueChatNotifications(ctx, tx, eventID, message, recipients); err != nil {
+		return nil, err
+	}
+	return message, tx.Commit(ctx)
 }
 
 func (s *ChatService) GetMessages(ctx context.Context, chatID uuid.UUID, cursor *time.Time, limit int) ([]domain.Message, error) {
@@ -108,9 +124,9 @@ func (s *ChatService) DeleteMessage(ctx context.Context, messageID, userID uuid.
 
 func (s *ChatService) toDomainChat(row db.ChatEventChat) *domain.Chat {
 	chat := &domain.Chat{
-		ID:       uuid.UUID(row.ID.Bytes),
-		EventID:  uuid.UUID(row.EventID.Bytes),
-		IsActive: row.IsActive,
+		ID:        uuid.UUID(row.ID.Bytes),
+		EventID:   uuid.UUID(row.EventID.Bytes),
+		IsActive:  row.IsActive,
 		CreatedAt: row.CreatedAt.Time,
 		UpdatedAt: row.UpdatedAt.Time,
 	}
