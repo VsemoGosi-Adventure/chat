@@ -14,6 +14,7 @@ import (
 const createChat = `-- name: CreateChat :one
 INSERT INTO chat.event_chats (event_id, is_active)
 VALUES ($1, $2)
+ON CONFLICT (event_id) DO UPDATE SET event_id = EXCLUDED.event_id
 RETURNING id, event_id, is_active, last_message_at, created_at, updated_at
 `
 

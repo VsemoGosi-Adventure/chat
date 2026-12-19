@@ -2,7 +2,10 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/VsemoGosi-Adventure/chat/internal/config"
 	"github.com/VsemoGosi-Adventure/chat/internal/domain"
@@ -17,13 +20,15 @@ type WebSocketHandler struct {
 	hub         *ws.Hub
 	chatService *service.ChatService
 	wsCfg       config.WebSocketConfig
+	membership  Membership
 }
 
-func NewWebSocketHandler(hub *ws.Hub, chatService *service.ChatService, wsCfg config.WebSocketConfig) *WebSocketHandler {
+func NewWebSocketHandler(hub *ws.Hub, chatService *service.ChatService, wsCfg config.WebSocketConfig, membership Membership) *WebSocketHandler {
 	return &WebSocketHandler{
 		hub:         hub,
 		chatService: chatService,
 		wsCfg:       wsCfg,
+		membership:  membership,
 	}
 }
 
@@ -64,9 +69,14 @@ func (h *WebSocketHandler) HandleWebSocket(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "Failed to get chat", http.StatusInternalServerError)
 		return
 	}
+	username, err := h.membership.Username(r.Context(), userID)
+	if err != nil {
+		http.Error(w, "Profile service unavailable", http.StatusServiceUnavailable)
+		return
+	}
 
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		InsecureSkipVerify: false,
+		Subprotocols: []string{"adventure.v1"},
 	})
 	if err != nil {
 		return
@@ -90,22 +100,27 @@ func (h *WebSocketHandler) HandleWebSocket(w http.ResponseWriter, r *http.Reques
 	go client.WritePump(ctx)
 
 	client.ReadPump(ctx, func(ctx context.Context, senderID uuid.UUID, incoming domain.IncomingMessage) error {
-		username := r.Header.Get("X-User-Name")
-		if username == "" {
-			username = "anonymous"
+		incoming.Body = strings.TrimSpace(incoming.Body)
+		if incoming.Type != domain.MessageTypeText || incoming.Body == "" || utf8.RuneCountInString(incoming.Body) > 1000 ||
+			len(incoming.ClientMessageID) > 64 {
+			return errors.New("invalid chat message")
 		}
-
-		message, err := h.chatService.CreateMessage(ctx, chat.ID, senderID, username, incoming)
+		members, err := h.membership.Members(ctx, eventID, senderID)
+		if err != nil {
+			return err
+		}
+		message, err := h.chatService.CreateMessage(ctx, chat.ID, eventID, senderID, username, incoming, members)
 		if err != nil {
 			return err
 		}
 
 		outgoing := domain.OutgoingMessage{
-			Message:   *message,
-			EventType: domain.EventTypeNewMessage,
+			Message:         *message,
+			EventType:       domain.EventTypeNewMessage,
+			ClientMessageID: incoming.ClientMessageID,
 		}
 
-		h.hub.Broadcast(eventID, outgoing)
+		h.hub.Broadcast(eventID, outgoing, members)
 		return nil
 	})
 }

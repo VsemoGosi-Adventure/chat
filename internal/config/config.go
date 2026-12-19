@@ -7,9 +7,13 @@ import (
 )
 
 type Config struct {
-	Server   ServerConfig
-	Database DatabaseConfig
-	WebSocket WebSocketConfig
+	Server              ServerConfig
+	Database            DatabaseConfig
+	WebSocket           WebSocketConfig
+	EventsURL           string   `env:"EVENTS_URL" envDefault:"http://events:8080"`
+	PersonalURL         string   `env:"PERSONAL_URL" envDefault:"http://personal:8080"`
+	NotificationBrokers []string `env:"NOTIFICATION_BROKERS"`
+	NotificationTopic   string   `env:"NOTIFICATION_TOPIC" envDefault:"notifications.requested.v1"`
 }
 
 type ServerConfig struct {
@@ -28,13 +32,13 @@ type DatabaseConfig struct {
 }
 
 type WebSocketConfig struct {
-	PingInterval     time.Duration `env:"WS_PING_INTERVAL" envDefault:"30s"`
-	PongWait         time.Duration `env:"WS_PONG_WAIT" envDefault:"60s"`
-	WriteWait        time.Duration `env:"WS_WRITE_WAIT" envDefault:"10s"`
-	MaxMessageSize   int64         `env:"WS_MAX_MESSAGE_SIZE" envDefault:"8192"`
-	ReadBufferSize   int           `env:"WS_READ_BUFFER_SIZE" envDefault:"4096"`
-	WriteBufferSize  int           `env:"WS_WRITE_BUFFER_SIZE" envDefault:"4096"`
-	BroadcastBuffer  int           `env:"WS_BROADCAST_BUFFER" envDefault:"256"`
+	PingInterval    time.Duration `env:"WS_PING_INTERVAL" envDefault:"30s"`
+	PongWait        time.Duration `env:"WS_PONG_WAIT" envDefault:"60s"`
+	WriteWait       time.Duration `env:"WS_WRITE_WAIT" envDefault:"10s"`
+	MaxMessageSize  int64         `env:"WS_MAX_MESSAGE_SIZE" envDefault:"8192"`
+	ReadBufferSize  int           `env:"WS_READ_BUFFER_SIZE" envDefault:"4096"`
+	WriteBufferSize int           `env:"WS_WRITE_BUFFER_SIZE" envDefault:"4096"`
+	BroadcastBuffer int           `env:"WS_BROADCAST_BUFFER" envDefault:"256"`
 }
 
 func Load() (*Config, error) {

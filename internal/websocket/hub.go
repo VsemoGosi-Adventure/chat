@@ -9,11 +9,11 @@ import (
 )
 
 type Hub struct {
-	rooms          map[uuid.UUID]*Room
-	register       chan *Client
-	unregister     chan *Client
-	broadcast      chan *BroadcastMessage
-	mu             sync.RWMutex
+	rooms           map[uuid.UUID]*Room
+	register        chan *Client
+	unregister      chan *Client
+	broadcast       chan *BroadcastMessage
+	mu              sync.RWMutex
 	broadcastBuffer int
 }
 
@@ -26,14 +26,15 @@ type Room struct {
 type BroadcastMessage struct {
 	EventID uuid.UUID
 	Message domain.OutgoingMessage
+	Members map[uuid.UUID]bool
 }
 
 func NewHub(broadcastBuffer int) *Hub {
 	return &Hub{
-		rooms:          make(map[uuid.UUID]*Room),
-		register:       make(chan *Client),
-		unregister:     make(chan *Client),
-		broadcast:      make(chan *BroadcastMessage, broadcastBuffer),
+		rooms:           make(map[uuid.UUID]*Room),
+		register:        make(chan *Client),
+		unregister:      make(chan *Client),
+		broadcast:       make(chan *BroadcastMessage, broadcastBuffer),
 		broadcastBuffer: broadcastBuffer,
 	}
 }
@@ -106,6 +107,9 @@ func (h *Hub) broadcastToRoom(msg *BroadcastMessage) {
 	defer room.mu.RUnlock()
 
 	for client := range room.clients {
+		if !msg.Members[client.userID] {
+			continue
+		}
 		select {
 		case client.send <- msg.Message:
 		default:
@@ -116,10 +120,15 @@ func (h *Hub) broadcastToRoom(msg *BroadcastMessage) {
 	}
 }
 
-func (h *Hub) Broadcast(eventID uuid.UUID, msg domain.OutgoingMessage) {
+func (h *Hub) Broadcast(eventID uuid.UUID, msg domain.OutgoingMessage, members []uuid.UUID) {
+	allowed := make(map[uuid.UUID]bool, len(members))
+	for _, member := range members {
+		allowed[member] = true
+	}
 	h.broadcast <- &BroadcastMessage{
 		EventID: eventID,
 		Message: msg,
+		Members: allowed,
 	}
 }
 
